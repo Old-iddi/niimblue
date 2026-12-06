@@ -146,6 +146,10 @@ Skip steps you have done.
     npm run dev
     ```
 
+### Building the macOS app
+
+With the Xcode Command Line Tools installed, run `./script/build_and_run.sh --build` to build NiimBlue, or omit `--build` to launch it after building. The first build downloads Node.js and npm from nodejs.org, verifies the archive, and caches the tools in `standalone-apps/macos/build/`. If project dependencies are missing, the script installs them from `package-lock.json`.
+
 ### Deployment
 
 Here are some options. HTTPS is required for non-localhost deployments.
