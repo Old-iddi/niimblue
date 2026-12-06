@@ -4,11 +4,10 @@
     LabelType,
     NiimbotCapacitorBleClient,
     SoundSettingsItemType,
-    Utils,
-    type AvailableTransports,
   } from "@mmote/niimbluelib";
   import {
     printerClient,
+    printerTransports,
     connectedPrinterName,
     connectionState,
     initClient,
@@ -33,7 +32,6 @@
   import PrinterVerboseInfo from "$/components/dialogs/PrinterVerboseInfo.svelte";
 
   let connectionType = $state<ConnectionType>("bluetooth");
-  let featureSupport = $state<AvailableTransports>({ webBluetooth: false, webSerial: false, capacitorBle: false });
   let verboseInfoShow = $state<boolean>(false);
 
   const percentage = (cur?: number, total?: number) => {
@@ -104,17 +102,15 @@
   };
 
   onMount(() => {
-    featureSupport = Utils.getAvailableTransports();
-
     connectionType = LocalStoragePersistence.loadLastConnectionType() ?? "bluetooth";
 
-    if (!featureSupport.capacitorBle && connectionType === "capacitor-ble") {
+    if (!printerTransports.capacitorBle && connectionType === "capacitor-ble") {
       connectionType = "bluetooth";
     }
-    if (!featureSupport.webSerial && connectionType === "serial") {
+    if (!printerTransports.serial && connectionType === "serial") {
       connectionType = "bluetooth";
     }
-    if (!featureSupport.webBluetooth && connectionType === "bluetooth" && featureSupport.capacitorBle) {
+    if (!printerTransports.bluetooth && connectionType === "bluetooth" && printerTransports.capacitorBle) {
       connectionType = "capacitor-ble";
     }
 
@@ -298,7 +294,7 @@
       ></MdIcon>
     </span>
   {:else}
-    {#if featureSupport.webBluetooth}
+    {#if printerTransports.bluetooth}
       <button
         disabled={$connectionState === "connecting"}
         class="btn text-nowrap {connectionType === 'bluetooth' ? 'btn-light' : 'btn-outline-secondary'}"
@@ -307,7 +303,7 @@
         {$tr("connector.bluetooth")}
       </button>
     {/if}
-    {#if featureSupport.webSerial}
+    {#if printerTransports.serial}
       <button
         disabled={$connectionState === "connecting"}
         class="btn text-nowrap {connectionType === 'serial' ? 'btn-light' : 'btn-outline-secondary'}"
@@ -316,7 +312,7 @@
         {$tr("connector.serial")}
       </button>
     {/if}
-    {#if featureSupport.capacitorBle}
+    {#if printerTransports.capacitorBle}
       <button
         disabled={$connectionState === "connecting"}
         class="btn text-nowrap {connectionType === 'capacitor-ble' ? 'btn-light' : 'btn-outline-secondary'}"
@@ -331,7 +327,7 @@
     <button
       class="btn btn-primary"
       disabled={$connectionState === "connecting" ||
-        (!featureSupport.capacitorBle && !featureSupport.webBluetooth && !featureSupport.webSerial)}
+        (!printerTransports.capacitorBle && !printerTransports.bluetooth && !printerTransports.serial)}
       onclick={onConnectClicked}>
       <MdIcon icon="power" />
     </button>

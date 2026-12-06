@@ -1,3 +1,5 @@
+import { macPrinter } from "$/utils/macos_printer";
+import { prepareCanvasFonts } from "$/utils/system_fonts";
 import * as fabric from "fabric";
 import {
   ExportedLabelTemplateSchema,
@@ -155,12 +157,15 @@ export class FileUtils {
   }
 
   static async downloadBase64(filename: string, mime: string, base64Data: string) {
-    if (Capacitor.getPlatform() !== "web") {
-      FileUtils.downloadBase64Capacitor(filename, base64Data);
+    if (macPrinter && (mime === "application/json" || mime === "image/png")) {
+      await macPrinter.postMessage({ action: "export", filename, mime, base64Data });
       return;
     }
+    if (Capacitor.getPlatform() !== "web") {
+      return FileUtils.downloadBase64Capacitor(filename, base64Data);
+    }
 
-    FileUtils.downloadBase64Web(filename, mime, base64Data);
+    return FileUtils.downloadBase64Web(filename, mime, base64Data);
   }
 
   static makeExportedLabel(canvas: fabric.Canvas, labelProps: LabelProps, includeCsv: boolean): ExportedLabelTemplate {
@@ -191,22 +196,22 @@ export class FileUtils {
   }
 
   /** Convert label template to JSON and download it */
-  static saveLabelAsJson(label: ExportedLabelTemplate) {
+  static saveLabelFile(label: ExportedLabelTemplate) {
     const parsed = ExportedLabelTemplateSchema.omit({ id: true }).parse(label);
     const timestamp = label.timestamp ?? FileUtils.timestamp();
-    let filename = `label_${timestamp}.json`;
+    let filename = `label_${timestamp}.niimblue`;
 
     if (parsed.title && parsed.title.trim().length > 0) {
-      filename = `${parsed.title}.json`;
+      filename = `${parsed.title}.niimblue`;
     }
 
-    FileUtils.downloadBase64(filename, "application/json", FileUtils.base64obj(parsed));
+    return FileUtils.downloadBase64(filename, "application/json", FileUtils.base64obj(parsed));
   }
 
   /** Export all saved labels to one JSON file */
   static saveLabelsAsJson(labels: ExportedLabelTemplate[]) {
     const parsed = z.array(ExportedLabelTemplateSchema.omit({ id: true })).parse(labels);
-    FileUtils.downloadBase64(
+    return FileUtils.downloadBase64(
       `labels_${FileUtils.timestamp()}.json`,
       "application/json",
       FileUtils.base64obj(parsed),
@@ -226,7 +231,7 @@ export class FileUtils {
       multiplier: 1,
     });
 
-    FileUtils.downloadBase64(`label_${timestamp}.png`, "image/png", url.split("base64,")[1]);
+    return FileUtils.downloadBase64(`label_${timestamp}.png`, "image/png", url.split("base64,")[1]);
   }
 
   /** Download a text file */
@@ -239,7 +244,7 @@ export class FileUtils {
     const parsed = LabelPropsSchema.parse(preset);
     const title = parsed.title?.trim();
     const filename = title ? `${title.replaceAll(/[\\/:*?"<>|]/g, "_")}.json` : `preset_${FileUtils.timestamp()}.json`;
-    FileUtils.downloadBase64(filename, "application/json", FileUtils.base64obj(parsed));
+    return FileUtils.downloadBase64(filename, "application/json", FileUtils.base64obj(parsed));
   }
 
   /** Convert label presets to JSON and download them */
@@ -254,7 +259,7 @@ export class FileUtils {
    * fixme: never ends if dialog closed
    *
    **/
-  static async pickFileAsync(acceptExtension: string, multiple: boolean): Promise<FileList> {
+  static async pickFileAsync(acceptExtension: string | string[], multiple: boolean): Promise<FileList> {
     return new Promise((resolve) => {
       const input: HTMLInputElement = document.createElement("input");
 
@@ -262,7 +267,7 @@ export class FileUtils {
       input.multiple = multiple;
 
       if (acceptExtension !== "*") {
-        input.accept = `.${acceptExtension}`;
+        input.accept = [acceptExtension].flat().map((ext) => `.${ext}`).join(",");
       }
 
       input.onchange = (e: Event) => {
@@ -275,25 +280,26 @@ export class FileUtils {
     });
   }
 
-  static async pickAndReadTextFile(acceptExtension: string, multiple: boolean): Promise<string[]> {
+  static async pickAndReadTextFile(acceptExtension: string | string[], multiple: boolean): Promise<string[]> {
     const fileList = await FileUtils.pickFileAsync(acceptExtension, multiple);
 
     const result: string[] = [];
+    const extensions = [acceptExtension].flat();
 
     for (const file of fileList) {
-      const ext = file.name.split(".").pop();
-      if (ext === acceptExtension) {
+      const ext = file.name.split(".").pop()?.toLowerCase();
+      if (ext && extensions.includes(ext)) {
         const data = await file.text();
         result.push(data);
       } else {
-        throw new Error(`Only ${acceptExtension} allowed`);
+        throw new Error(`Only ${extensions.join(", ")} allowed`);
       }
     }
 
     return result;
   }
 
-  static async pickAndReadSingleTextFile(acceptExtension: string): Promise<string> {
+  static async pickAndReadSingleTextFile(acceptExtension: string | string[]): Promise<string> {
     const result = await FileUtils.pickAndReadTextFile(acceptExtension, false);
     if (result.length === 0) {
       throw new Error("No files processed");
@@ -320,6 +326,7 @@ export class FileUtils {
   static async loadCanvasState(canvas: fabric.Canvas, state: FabricJson): Promise<void> {
     const deprecatedLines: fabric.Line[] = [];
 
+    await prepareCanvasFonts(state);
     await canvas.loadFromJSON(state, (_, obj) => {
       if (obj instanceof fabric.FabricObject) {
         if(!(obj instanceof Barcode || obj instanceof QRCode)) {

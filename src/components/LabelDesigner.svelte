@@ -17,6 +17,7 @@
     printerMeta,
   } from "$/stores/app";
   import {
+    ExportedLabelTemplateSchema,
     type LabelUnit,
     type ExportedLabelTemplate,
     type FabricJson,
@@ -29,6 +30,7 @@
   import { LabelDesignerObjectHelper } from "$/utils/label_designer_object_helper";
   import { LocalStoragePersistence } from "$/utils/persistence";
   import { Toasts } from "$/utils/toasts";
+  import { macPrinter } from "$/utils/macos_printer";
   import { UndoRedo, type UndoState } from "$/utils/undo_redo";
   import BarcodeParamsPanel from "$/components/designer-controls/BarcodeParamsControls.svelte";
   import CsvControl from "$/components/dialogs/CsvControl.svelte";
@@ -70,6 +72,17 @@
 
   const undo = new UndoRedo();
 
+  let editorReady = $state(false);
+  let documentTitle: string | undefined;
+  let libraryId: string | undefined;
+  let savedSnapshot: string;
+
+  const recordEdit = () => {
+    if (fabricCanvas) undo.push(fabricCanvas, labelProps, csvEnabled ? $csvData : undefined);
+  };
+
+  const documentSnapshot = () => JSON.stringify([fabricCanvas!.toJSON(), labelProps, csvEnabled ? $csvData.data : null]);
+
   const discardSelection = () => {
     fabricCanvas!.discardActiveObject();
     fabricCanvas!.requestRenderAll();
@@ -80,13 +93,14 @@
 
   const loadLabelData = async (data: ExportedLabelTemplate) => {
     undo.paused = true;
-    onUpdateLabelProps(data.label);
-    if (data.csv) {
-      $csvData = data.csv;
-      csvEnabled = true;
+    try {
+      await FileUtils.loadCanvasState(fabricCanvas!, data.canvas);
+      onUpdateLabelProps(data.label);
+      csvEnabled = !!data.csv;
+      if (data.csv) $csvData = data.csv;
+    } finally {
+      undo.paused = false;
     }
-    await FileUtils.loadCanvasState(fabricCanvas!, data.canvas);
-    undo.paused = false;
   };
 
   undo.onLabelUpdate = async (data) => {
@@ -104,12 +118,12 @@
   };
 
   const cloneSelected = () => {
-    LabelDesignerUtils.cloneSelection(fabricCanvas!).then(() => undo.push(fabricCanvas!, labelProps));
+    LabelDesignerUtils.cloneSelection(fabricCanvas!).then(() => recordEdit());
   };
 
   const moveSelected = (direction: MoveDirection, ctrl?: boolean) => {
     LabelDesignerUtils.moveSelection(fabricCanvas!, direction, ctrl);
-    undo.push(fabricCanvas!, labelProps);
+    recordEdit();
     // refresh the position inputs
     editRevision++;
   };
@@ -178,7 +192,7 @@
     fabricCanvas!.virtualZoom(fabricCanvas!.getVirtualZoom());
     try {
       LocalStoragePersistence.saveLastLabelProps(labelProps);
-      undo.push(fabricCanvas!, labelProps);
+      recordEdit();
     } catch (e) {
       Toasts.zodErrors(e, "Label parameters save error:");
     }
@@ -196,15 +210,55 @@
     return FileUtils.makeExportedLabel(fabricCanvas!, labelProps, csvEnabled);
   };
 
-  const onLoadRequested = (label: ExportedLabelTemplate) => {
-    loadLabelData(label).then(() => {
-      undo.push(fabricCanvas!, labelProps);
-      hasUnsavedChanges = false;
-    });
+  const markSaved = (snapshot: string) => {
+    savedSnapshot = snapshot;
+    hasUnsavedChanges = documentSnapshot() !== snapshot;
   };
 
-  const onSave = () => {
-    hasUnsavedChanges = false;
+  const onLoadRequested = async (label: ExportedLabelTemplate) => {
+    await loadLabelData(label);
+    documentTitle = label.title;
+    libraryId = undefined;
+    undo.reset();
+    recordEdit();
+    markSaved(documentSnapshot());
+    await macPrinter?.postMessage({ action: "detachDocument" });
+  };
+
+  const saveLibraryLabel = () => {
+    if (!libraryId || localStorage.getItem(libraryId) === null) return false;
+    LocalStoragePersistence.saveLibraryLabel({ ...exportCurrentLabel(), title: documentTitle }, libraryId);
+    markSaved(documentSnapshot());
+    return true;
+  };
+
+  const attachDocumentCommands = () => {
+    savedSnapshot = documentSnapshot();
+    window.niimDocument = {
+      read: () => ExportedLabelTemplateSchema.omit({ id: true }).parse({ ...exportCurrentLabel(), title: documentTitle }),
+      snapshot: documentSnapshot,
+      dirty: () => documentSnapshot() !== savedSnapshot,
+      saved: (snapshot) => {
+        libraryId = undefined;
+        markSaved(snapshot);
+      },
+      newLabel: () => onLoadRequested({
+        canvas: { version: fabric.version, objects: [] },
+        label: {
+          ...DEFAULT_LABEL_PROPS, width: labelProps.width, height: labelProps.height,
+          unit: labelProps.unit, dpmm: labelProps.dpmm, printDirection: labelProps.printDirection,
+        },
+      }),
+      open: (json) => onLoadRequested(ExportedLabelTemplateSchema.omit({ id: true }).parse(JSON.parse(json))),
+      saveLibrary: saveLibraryLabel,
+      history: async (command) => {
+        if (currentDialog !== "none" || LabelDesignerUtils.isAnyInputFocused(fabricCanvas!)) {
+          document.execCommand(command);
+        } else {
+          await undo[command]();
+        }
+      },
+    };
   };
 
   const pdfImageReady = async (el: HTMLCanvasElement) => {
@@ -216,14 +270,14 @@
 
     fabricCanvas!.add(img);
     fabricCanvas!.setActiveObject(img);
-    undo.push(fabricCanvas!, labelProps);
+    recordEdit();
   };
 
   const onObjectPicked = (objectType: OjectType) => {
     const obj = LabelDesignerObjectHelper.addObject(fabricCanvas!, objectType);
     if (obj !== undefined) {
       fabricCanvas!.setActiveObject(obj);
-      undo.push(fabricCanvas!, labelProps);
+      recordEdit();
     }
   };
 
@@ -233,12 +287,14 @@
       fontFamily: "Material Icons",
       fontSize: 100,
     });
-    undo.push(fabricCanvas!, labelProps);
+    recordEdit();
   };
 
-  const onSvgIconPicked = (i: string) => {
-    LabelDesignerObjectHelper.addSvg(fabricCanvas!, i);
-    undo.push(fabricCanvas!, labelProps);
+  const onSvgIconPicked = async (i: string) => {
+    try {
+      await LabelDesignerObjectHelper.addSvg(fabricCanvas!, i);
+      recordEdit();
+    } catch (error) { Toasts.error(error); }
   };
 
   const openPreview = () => {
@@ -255,7 +311,7 @@
     if (selectedObject) {
       selectedObject.setCoords();
       selectedObject.dirty = true;
-      undo.push(fabricCanvas!, labelProps);
+      recordEdit();
     }
     fabricCanvas!.requestRenderAll();
 
@@ -274,7 +330,7 @@
       originY: "top",
     });
     fabricCanvas!.setActiveObject(obj);
-    undo.push(fabricCanvas!, labelProps);
+    recordEdit();
   };
 
   const onPaste = async (event: ClipboardEvent) => {
@@ -293,7 +349,7 @@
 
       if (obj !== undefined) {
         fabricCanvas!.setActiveObject(obj);
-        undo.push(fabricCanvas!, labelProps);
+        recordEdit();
       }
     }
   };
@@ -305,7 +361,7 @@
     });
 
     if (result === "yes") {
-      undo.push(fabricCanvas!, labelProps);
+      recordEdit();
       fabricCanvas!.clear();
     }
   };
@@ -330,7 +386,8 @@
       });
 
       if (confirmResult === "yes") {
-        onLoadRequested(urlTemplate);
+        if (editorReady && macPrinter && await macPrinter.postMessage({ action: "confirmSwitch" }) !== "ok") return false;
+        await onLoadRequested(urlTemplate);
         Toasts.message($tr("params.saved_labels.load.url.loaded"));
         return true;
       }
@@ -351,7 +408,7 @@
       const defaultTemplate = LocalStoragePersistence.loadDefaultTemplate();
 
       if (defaultTemplate !== null) {
-        onLoadRequested(defaultTemplate);
+        await onLoadRequested(defaultTemplate);
         return;
       }
     } catch (e) {
@@ -392,11 +449,13 @@
     fabricCanvas.setGridEnabled(!!$appConfig.gridEnabled);
 
     await loadDefaultLabel();
+    if (macPrinter) attachDocumentCommands();
+    editorReady = true;
 
     window.addEventListener("hashchange", loadLabelFromUrl);
     window.addEventListener("beforeunload", warnBeforeUnload);
 
-    undo.push(fabricCanvas, labelProps);
+    recordEdit();
     hasUnsavedChanges = false;
 
     // force close dropdowns on touch devices
@@ -418,7 +477,7 @@
 
     fabricCanvas.on("object:modified", (): void => {
       hasUnsavedChanges = true;
-      undo.push(fabricCanvas!, labelProps);
+      recordEdit();
     });
 
     fabricCanvas.on("object:added", (): void => {
@@ -432,7 +491,7 @@
 
     fabricCanvas.on("object:removed", (): void => {
       hasUnsavedChanges = true;
-      undo.push(fabricCanvas!, labelProps);
+      recordEdit();
     });
 
     fabricCanvas.on("selection:created", (e): void => {
@@ -474,7 +533,7 @@
         }
 
         if (dropped) {
-          undo.push(fabricCanvas!, labelProps);
+          recordEdit();
         }
       }
     });
@@ -518,9 +577,19 @@
   );
 
   onDestroy(() => {
-    fabricCanvas!.dispose();
+    if (macPrinter) {
+      delete window.niimDocument;
+      void macPrinter.postMessage({ action: "documentCommands", enabled: false });
+    }
+    fabricCanvas?.dispose();
     window.removeEventListener("hashchange", loadLabelFromUrl);
     window.removeEventListener("beforeunload", warnBeforeUnload);
+  });
+
+  $effect(() => {
+    if (editorReady && macPrinter) {
+      void macPrinter.postMessage({ action: "documentCommands", enabled: currentDialog === "none" });
+    }
   });
 
   $effect(() => {
@@ -692,10 +761,18 @@
   {:else if currentDialog === "saved_labels"}
     <SavedLabelsMenu
       onClose={() => (currentDialog = "none")}
-      {onSave}
+      onSave={(label) => {
+        documentTitle = label.title;
+        libraryId = label.id;
+        markSaved(documentSnapshot());
+        void macPrinter?.postMessage({ action: "detachDocument" });
+      }}
       canvas={fabricCanvas!}
       onRequestLabelTemplate={exportCurrentLabel}
-      {onLoadRequested}
+      onLoadRequested={async (label) => {
+        await onLoadRequested(label);
+        libraryId = label.id;
+      }}
       {csvEnabled}
       {hasUnsavedChanges} />
   {:else if currentDialog === "csv_props"}
@@ -713,7 +790,7 @@
       {pdfImageReady}
       canvas={fabricCanvas!}
       onZplObjectsImported={() => {
-        undo.push(fabricCanvas!, labelProps);
+        recordEdit();
         editRevision++;
       }}
       onZplLabelSize={(size) => updateDimensions(size.width, size.height, size.unit, labelProps.dpmm)} />

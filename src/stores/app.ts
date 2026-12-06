@@ -30,6 +30,7 @@ import { LocalStoragePersistence, writablePersisted } from "$/utils/persistence"
 import { APP_CONFIG_DEFAULTS, CSV_DEFAULT, DEFAULT_LABEL_PRESETS, OBJECT_DEFAULTS_TEXT } from "$/defaults";
 import z from "zod";
 import { FileUtils } from "$/utils/file_utils";
+import { macPrinter, MacPrinterClient } from "$/utils/macos_printer";
 
 export const fontCache = writable<string[]>([OBJECT_DEFAULTS_TEXT.fontFamily]);
 export const appConfig = writablePersisted<AppConfig>("config", AppConfigSchema, APP_CONFIG_DEFAULTS);
@@ -37,6 +38,12 @@ export const userIcons = writablePersisted<UserIcon[]>("user_icons", z.array(Use
 export const userFonts = writablePersisted<UserFont[]>("user_fonts", z.array(UserFontSchema), []);
 export const loadedFonts = writable<FontFace[]>([]);
 
+const transports = Utils.getAvailableTransports();
+export const printerTransports = {
+  bluetooth: Boolean(macPrinter) || transports.webBluetooth,
+  serial: transports.webSerial,
+  capacitorBle: transports.capacitorBle,
+};
 export const connectionState = writable<ConnectionState>("disconnected");
 export const connectedPrinterName = writable<string>("");
 export const printerClient = writable<NiimbotAbstractClient>();
@@ -76,7 +83,7 @@ export const initClient = (connectionType: ConnectionType) => {
         prevClient.disconnect();
       }
 
-      newClient = instantiateClient(connectionType);
+      newClient = connectionType === "bluetooth" && macPrinter ? new MacPrinterClient() : instantiateClient(connectionType);
 
       const conf = get(appConfig);
 

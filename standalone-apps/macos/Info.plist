@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleIdentifier</key><string>app.niimblue.mac</string>
+<key>CFBundleName</key><string>NiimBlue</string>
+<key>CFBundleExecutable</key><string>NiimBlue</string>
+<key>CFBundleIconFile</key><string>NiimBlue.icns</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>CFBundleShortVersionString</key><string>0.1</string>
+<key>CFBundleVersion</key><string>1</string>
+<key>LSMinimumSystemVersion</key><string>14.0</string>
+<key>NSPrincipalClass</key><string>NSApplication</string>
+<key>NSBluetoothAlwaysUsageDescription</key><string>NiimBlue uses Bluetooth to discover your label printer and print labels.</string>
+<key>UTExportedTypeDeclarations</key>
+<array><dict>
+  <key>UTTypeIdentifier</key><string>app.niimblue.label</string>
+  <key>UTTypeDescription</key><string>NiimBlue Label</string>
+  <key>UTTypeConformsTo</key><array><string>public.json</string></array>
+  <key>UTTypeTagSpecification</key><dict>
+    <key>public.filename-extension</key><array><string>niimblue</string></array>
+  </dict>
+</dict></array>
+<key>CFBundleDocumentTypes</key>
+<array><dict>
+  <key>CFBundleTypeName</key><string>NiimBlue Label</string>
+  <key>CFBundleTypeRole</key><string>Editor</string>
+  <key>LSHandlerRank</key><string>Owner</string>
+  <key>LSItemContentTypes</key><array><string>app.niimblue.label</string></array>
+</dict></array>
+</dict></plist>

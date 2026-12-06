@@ -180,47 +180,13 @@ export class LocalStoragePersistence {
     return { zodErrors, otherErrors };
   }
 
-  static saveLabels(labels: ExportedLabelTemplate[]): {
-    zodErrors: z.ZodError[];
-    otherErrors: Error[];
-  } {
-    const zodErrors: z.ZodError[] = [];
-    const otherErrors: Error[] = [];
-
-    Object.keys(localStorage).forEach((key) => {
-      if (key.startsWith("saved_label")) {
-        localStorage.removeItem(key);
-      }
-    });
-
-    labels.forEach((label) => {
-      try {
-        if (label.timestamp === undefined) {
-          label.timestamp = FileUtils.timestamp();
-        }
-
-        const basename = `saved_label_${label.timestamp}`;
-        let counter = 0;
-
-        while (`${basename}_${counter}` in localStorage) {
-          counter++;
-        }
-
-        this.validateAndSaveObject(
-          this.createUidForLabel(label),
-          label,
-          ExportedLabelTemplateSchema.omit({ id: true }),
-        );
-      } catch (e) {
-        if (e instanceof z.ZodError) {
-          zodErrors.push(e);
-        }
-        if (e instanceof Error) {
-          otherErrors.push(e);
-        }
-      }
-    });
-    return { zodErrors, otherErrors };
+  static saveLibraryLabel(label: ExportedLabelTemplate, existingId?: string): string {
+    const parsed = ExportedLabelTemplateSchema.omit({ id: true }).parse(label);
+    parsed.timestamp ??= FileUtils.timestamp();
+    const key = existingId ?? this.createUidForLabel(parsed);
+    if (!key.startsWith("saved_label_")) throw new Error("Invalid library label ID");
+    localStorage.setItem(key, JSON.stringify(parsed));
+    return key;
   }
 
   /**
@@ -238,18 +204,18 @@ export class LocalStoragePersistence {
     const items: ExportedLabelTemplate[] = [];
 
     if (legacyLabel !== null && legacyCanvas !== null) {
-      localStorage.removeItem("saved_canvas_props");
-      localStorage.removeItem("saved_canvas_data");
       const item: ExportedLabelTemplate = {
         label: legacyLabel,
         canvas: legacyCanvas,
         timestamp: FileUtils.timestamp(),
       };
       this.validateAndSaveObject(
-        `saved_label_${item.timestamp}`,
+        this.createUidForLabel(item),
         item,
         ExportedLabelTemplateSchema,
       );
+      localStorage.removeItem("saved_canvas_props");
+      localStorage.removeItem("saved_canvas_data");
     }
 
     Object.keys(localStorage)

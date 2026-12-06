@@ -5,6 +5,7 @@
   import MdIcon from "$/components/basic/MdIcon.svelte";
   import { appConfig, userIcons } from "$/stores/app";
   import { FileUtils } from "$/utils/file_utils";
+  import { macPrinter } from "$/utils/macos_printer";
   import { Toasts } from "$/utils/toasts";
   import AppModal from "$/components/basic/AppModal.svelte";
 
@@ -24,13 +25,18 @@
   const addOwn = async () => {
     try {
       let counter = 0;
-      const xmls = await FileUtils.pickAndReadTextFile("svg", true);
+      const xmls = macPrinter
+        ? await macPrinter.postMessage({ action: "importSvgIcons" })
+        : await FileUtils.pickAndReadTextFile("svg", true);
+      if (!xmls.length) return;
       const iconsToAdd = xmls.map((xml) => ({
         name: `i_${FileUtils.timestampFloat()}_${counter++}`,
         data: xml,
       }));
 
-      userIcons.update((prev) => [...prev, ...iconsToAdd]);
+      userIcons.update((prev) => [...iconsToAdd, ...prev]);
+      if ($appConfig.iconListMode === "pack") $appConfig.iconListMode = "both";
+      deleteMode = false;
     } catch (e) {
       Toasts.error(e);
     }

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { macPrinter } from "$/utils/macos_printer";
   import { tr } from "$/utils/i18n";
   import { onMount } from "svelte";
   import MdIcon from "$/components/basic/MdIcon.svelte";
@@ -17,9 +18,9 @@
 
   interface Props {
     onRequestLabelTemplate: () => ExportedLabelTemplate;
-    onLoadRequested: (label: ExportedLabelTemplate) => void;
+    onLoadRequested: (label: ExportedLabelTemplate) => Promise<void>;
     onClose?: () => void;
-    onSave?: () => void;
+    onSave?: (label: ExportedLabelTemplate) => void;
     canvas: fabric.Canvas;
     csvEnabled: boolean;
     hasUnsavedChanges: boolean;
@@ -33,7 +34,7 @@
   let title = $state<string>("");
   let usedSpace = $state<number>(0);
   let customDefaultTemplate = $state<boolean>(LocalStoragePersistence.hasCustomDefaultTemplate());
-  let isStandalone = Utils.getAvailableTransports().capacitorBle;
+  let isStandalone = !!macPrinter || Utils.getAvailableTransports().capacitorBle;
   let modalRef: AppModal;
   let sortMode = $derived($appConfig.savedLabelsSortMode ?? "date_asc");
 
@@ -94,36 +95,38 @@
     title = savedLabels[index]?.title ?? "";
   };
 
-  const onLabelExport = (idx: number) => {
+  const onLabelExport = async (idx: number) => {
     try {
-      FileUtils.saveLabelAsJson(savedLabels[idx]);
+      await FileUtils.saveLabelFile(savedLabels[idx]);
     } catch (e) {
-      Toasts.zodErrors(e, "Canvas save error:");
+      if (e instanceof z.ZodError) Toasts.zodErrors(e, "Canvas save error:");
+      else Toasts.error(e);
     }
   };
 
   const onLabelDelete = (idx: number) => {
+    const key = savedLabels[idx]?.id;
+    if (!key) return;
+    localStorage.removeItem(key);
     selectedIndex = -1;
-    const result = [...savedLabels];
-    result.splice(idx, 1);
-    LocalStoragePersistence.saveLabels(result);
-
-    sortAndAssign(result);
+    sortAndAssign(LocalStoragePersistence.loadLabels());
     title = "";
     calcUsedSpace();
   };
 
-  const saveLabels = (labels: ExportedLabelTemplate[]) => {
-    const { zodErrors, otherErrors } = LocalStoragePersistence.saveLabels(labels);
-    zodErrors.forEach((e) => Toasts.zodErrors(e, "Label save error"));
-    otherErrors.forEach((e) => Toasts.error(e));
-
-    if (zodErrors.length === 0 && otherErrors.length === 0) {
-      sortAndAssign(labels);
+  const saveLabel = (existingId?: string) => {
+    try {
+      const label = onRequestLabelTemplate();
+      label.title = title;
+      label.id = LocalStoragePersistence.saveLibraryLabel(label, existingId);
+      sortAndAssign(LocalStoragePersistence.loadLabels());
+      selectedIndex = savedLabels.findIndex((item) => item.id === label.id);
+      calcUsedSpace();
+      onSave?.(label);
+    } catch (error) {
+      if (error instanceof z.ZodError) Toasts.zodErrors(error, "Label save error");
+      else Toasts.error(error);
     }
-
-    calcUsedSpace();
-    onSave?.();
   };
 
   const onSaveReplaceClicked = async () => {
@@ -140,13 +143,7 @@
       return;
     }
 
-    const label = onRequestLabelTemplate();
-    label.title = title;
-
-    const result = [...savedLabels];
-    result[selectedIndex] = label;
-
-    saveLabels(result);
+    saveLabel(savedLabels[selectedIndex].id);
   };
 
   const onMakeDefaultClicked = () => {
@@ -156,20 +153,12 @@
     LocalStoragePersistence.saveDefaultTemplate(label);
     customDefaultTemplate = true;
     calcUsedSpace();
-    onSave?.();
   };
 
   const onRemoveDefaultClicked = () => {
     LocalStoragePersistence.saveDefaultTemplate(undefined);
     customDefaultTemplate = false;
     calcUsedSpace();
-  };
-
-  const onSaveClicked = () => {
-    const label = onRequestLabelTemplate();
-    label.title = title;
-    const result = [...savedLabels, label];
-    saveLabels(result);
   };
 
   const onLoadClicked = async () => {
@@ -181,7 +170,7 @@
 
     let message = "";
 
-    if (hasUnsavedChanges) {
+    if (!macPrinter && hasUnsavedChanges) {
       message = $tr("editor.warning.load");
     }
 
@@ -203,13 +192,20 @@
       }
     }
 
-    onLoadRequested(label);
-    modalRef.hide();
+    try {
+      if (macPrinter && await macPrinter.postMessage({ action: "confirmSwitch" }) !== "ok") return;
+      const latest = LocalStoragePersistence.loadLabels().find((item) => item.id === label.id);
+      if (!latest) return;
+      await onLoadRequested(latest);
+      modalRef.hide();
+    } catch (error) {
+      Toasts.error(error);
+    }
   };
 
   const onImportClicked = async () => {
     try {
-      const contents = await FileUtils.pickAndReadSingleTextFile("json");
+      const contents = await FileUtils.pickAndReadSingleTextFile(["niimblue", "json"]);
       const rawData = JSON.parse(contents);
       const imported = FileUtils.parseSingleOrList(rawData, ExportedLabelTemplateSchema);
       const items = imported.kind === "single" ? [imported.item] : imported.items;
@@ -245,23 +241,22 @@
     }
   };
 
-  const onExportClicked = () => {
+  const onExportClicked = async () => {
     try {
       const label = onRequestLabelTemplate();
       if (title) {
         label.title = title.replaceAll(/[\\/:*?"<>|]/g, "_");
       }
-      FileUtils.saveLabelAsJson(label);
-      onSave?.();
+      await FileUtils.saveLabelFile(label);
     } catch (e) {
-      Toasts.zodErrors(e, "Canvas save error:");
+      if (e instanceof z.ZodError) Toasts.zodErrors(e, "Canvas save error:");
+      else Toasts.error(e);
     }
   };
 
-  const onExportAllClicked = () => {
+  const onExportAllClicked = async () => {
     try {
-      FileUtils.saveLabelsAsJson(savedLabels);
-      onSave?.();
+      await FileUtils.saveLabelsAsJson(savedLabels);
     } catch (e) {
       if (e instanceof z.ZodError) {
         Toasts.zodErrors(e, "Labels export error:");
@@ -271,11 +266,12 @@
     }
   };
 
-  const onExportPngClicked = () => {
+  const onExportPngClicked = async () => {
     try {
-      FileUtils.saveCanvasAsPng(canvas);
+      await FileUtils.saveCanvasAsPng(canvas);
     } catch (e) {
-      Toasts.zodErrors(e, "Canvas save error:");
+      if (e instanceof z.ZodError) Toasts.zodErrors(e, "Canvas save error:");
+      else Toasts.error(e);
     }
   };
   const onExportZplClicked = () => {
@@ -283,7 +279,8 @@
       const result = canvasToZpl(canvas);
       FileUtils.saveTextFile(`label_${FileUtils.timestamp()}.zpl`, result.zpl);
     } catch (e) {
-      Toasts.zodErrors(e, "Canvas save error:");
+      if (e instanceof z.ZodError) Toasts.zodErrors(e, "Canvas save error:");
+      else Toasts.error(e);
     }
   };
 
@@ -305,7 +302,6 @@
 
       navigator.clipboard.writeText(url);
       Toasts.message($tr("params.saved_labels.save.url.copied"));
-      onSave?.();
     } catch (e) {
       Toasts.error(e);
     }
@@ -347,7 +343,7 @@
         <li><h6 class="dropdown-header">{$tr("params.saved_labels.export.current")}</h6></li>
         <li>
           <button class="dropdown-item" onclick={onExportClicked}>
-            {$tr("params.saved_labels.export.json")}
+            NiimBlue (.niimblue)
           </button>
         </li>
         <li>
@@ -416,7 +412,7 @@
       {/if}
     </div>
 
-    <button class="btn btn-sm btn-secondary" onclick={onSaveClicked}>
+    <button id="save-library-label" class="btn btn-sm btn-secondary" onclick={() => saveLabel()}>
       <MdIcon icon="save" />
       {$tr("params.saved_labels.save.browser")}
     </button>

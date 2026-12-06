@@ -1,14 +1,13 @@
 <script lang="ts">
-  import { Utils } from "@mmote/niimbluelib";
+  import { printerTransports } from "$/stores/app";
   import { tr } from "$/utils/i18n";
   import MdIcon from "$/components/basic/MdIcon.svelte";
   import { browserInfo } from "$/utils/browser.svelte";
-  let caps = Utils.getAvailableTransports();
   let browserWarningDismissed = $state(false);
   let fingerprintingWarningDismissed = $state(false);
 </script>
 
-{#if !browserWarningDismissed && !caps.webSerial && !caps.webBluetooth && !caps.capacitorBle}
+{#if !browserWarningDismissed && !printerTransports.serial && !printerTransports.bluetooth && !printerTransports.capacitorBle}
   <div class="alert alert-danger alert-dismissible" role="alert">
     <button type="button" class="btn-close" aria-label="Dismiss warning" onclick={() => browserWarningDismissed = true}></button>
     {#if browserInfo.isIOSSafari }
