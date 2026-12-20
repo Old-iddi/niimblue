@@ -3,6 +3,7 @@
   import { derived } from "svelte/store";
   import { connectionState, printerClient, printerInfo, printerMeta, rfidInfo } from "$/stores/app";
   import * as effects from "$/utils/post_process";
+  import { prepareCanvasFonts } from "$/utils/system_fonts";
   import {
     type EncodedImage,
     ImageEncoder,
@@ -374,7 +375,9 @@
 
     fabricTempCanvas.setLabelProps(labelProps);
 
-    await fabricTempCanvas.loadFromJSON(canvasCallback());
+    const data = canvasCallback();
+    await prepareCanvasFonts(data);
+    await fabricTempCanvas.loadFromJSON(data);
 
     let variables = {};
 

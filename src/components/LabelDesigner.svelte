@@ -635,7 +635,7 @@
           <MdIcon icon="cancel_presentation" />
         </button>
 
-        <button class="btn btn-sm btn-secondary" onclick={() => (currentDialog = "saved_labels")}>
+        <button id="saved-labels" class="btn btn-sm btn-secondary" onclick={() => (currentDialog = "saved_labels")}>
           <MdIcon icon="sd_storage" />
         </button>
 
@@ -689,7 +689,7 @@
           <MdIcon icon="add" />
         </button>
 
-        <button class="btn btn-sm btn-primary ms-1" onclick={openPreview}>
+        <button id="label-print-preview" class="btn btn-sm btn-primary ms-1" onclick={openPreview}>
           <MdIcon icon="visibility" />
           {$tr("editor.preview")}
         </button>

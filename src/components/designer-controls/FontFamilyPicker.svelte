@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
+  import { macPrinter } from "$/utils/macos_printer";
   import { OBJECT_DEFAULTS_TEXT } from "$/defaults";
   import { tr } from "$/utils/i18n";
   import { Toasts } from "$/utils/toasts";
@@ -16,7 +17,7 @@
 
   let { value, valueUpdated, editRevision }: Props = $props();
 
-  let fontQuerySupported = typeof queryLocalFonts !== "undefined";
+  const fontQuerySupported = !!macPrinter || typeof queryLocalFonts !== "undefined";
   let searchString = $state<string>("");
 
   let systemFontsFiltered = $derived.by<string[]>(() => {
@@ -29,10 +30,12 @@
 
   const getSystemFonts = async () => {
     try {
-      const fonts = await queryLocalFonts();
-      const fontListSorted = [OBJECT_DEFAULTS_TEXT.fontFamily, ...new Set(fonts.map((f: FontData) => f.family))].sort();
-      fontCache.update(() => fontListSorted);
-      LocalStoragePersistence.saveCachedFonts(fontListSorted);
+      const families = macPrinter
+        ? await macPrinter.postMessage({ action: "fontFamilies" })
+        : (await queryLocalFonts()).map((font) => font.family);
+      const sorted = [...new Set([OBJECT_DEFAULTS_TEXT.fontFamily, ...families])].sort((a, b) => a.localeCompare(b));
+      fontCache.set(sorted);
+      if (!macPrinter) LocalStoragePersistence.saveCachedFonts(sorted);
     } catch (e) {
       Toasts.error(e);
     }
@@ -44,6 +47,10 @@
   };
 
   onMount(() => {
+    if (macPrinter) {
+      if ($fontCache.length <= 1) void getSystemFonts();
+      return;
+    }
     try {
       let stored = LocalStoragePersistence.loadCachedFonts();
       if (stored.length > 0) {
@@ -83,7 +90,7 @@
     {#if userFontsFiltered.length > 0}
       <h6 class="dropdown-header">{$tr("params.text.user_fonts")}</h6>
       {#each userFontsFiltered as family (family)}
-        <button class="dropdown-item" style="font-family: {family}" type="button" onclick={() => fontClick(family)}>
+        <button class="dropdown-item" style:font-family={CSS.escape(family)} type="button" onclick={() => fontClick(family)}>
           {family}
         </button>
       {/each}
@@ -92,7 +99,7 @@
     {#if systemFontsFiltered.length > 0}
       <h6 class="dropdown-header">{$tr("params.text.system_fonts")}</h6>
       {#each systemFontsFiltered as family (family)}
-        <button class="dropdown-item" style="font-family: {family}" type="button" onclick={() => fontClick(family)}>
+        <button class="dropdown-item" style:font-family={CSS.escape(family)} type="button" onclick={() => fontClick(family)}>
           {family}
         </button>
       {/each}

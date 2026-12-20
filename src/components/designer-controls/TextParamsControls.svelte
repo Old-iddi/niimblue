@@ -3,6 +3,8 @@
   import { tr } from "$/utils/i18n";
   import MdIcon from "$/components/basic/MdIcon.svelte";
   import FontFamilyPicker from "$/components/designer-controls/FontFamilyPicker.svelte";
+  import { ensureSystemFont } from "$/utils/system_fonts";
+  import { Toasts } from "$/utils/toasts";
   import { TextboxExt } from "$/fabric-object/textbox-ext";
   import { appPrompt } from "$/stores/prompt";
 
@@ -55,9 +57,21 @@
     valueUpdated();
   };
 
-  const updateFontFamily = (v: string) => {
-    selectedText.set({ fontFamily: v });
-    valueUpdated();
+  let fontRequest = 0;
+  const updateFontFamily = async (family: string) => {
+    const request = ++fontRequest;
+    const target = selectedText;
+    try {
+      const loading = ensureSystemFont(family);
+      if (loading) {
+        await loading;
+        if (request !== fontRequest || target !== selectedText || target.canvas?.getActiveObject() !== target) return;
+      }
+      target.set({ fontFamily: family });
+      valueUpdated();
+    } catch (error) {
+      if (request === fontRequest && target === selectedText) Toasts.error(error);
+    }
   };
 
   const fontSizeUp = () => {
